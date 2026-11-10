@@ -1,0 +1,24 @@
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environment
+.venv/
+venv/
+
+# Environment variables
+.env
+
+# IDE settings
+.vscode/
+
+# Test cache
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Generated output
+output/*
+!output/.gitkeep
