@@ -169,6 +169,10 @@ def evaluate_weighment(slip: WeighmentSlip, grower: Grower) -> WeighedDelivery:
     """
     Evaluates raw weighment slip against grower profile for pipeline execution.
     """
+    if slip.gross_weight_kg < 0:
+        raise ValueError("Gross weight cannot be negative.")
+    if slip.tare_weight_kg < 0:
+        raise ValueError("Tare weight cannot be negative.")
     if slip.gross_weight_kg < slip.tare_weight_kg:
         raise ValueError(
             f"Gross weight ({slip.gross_weight_kg}) cannot be less than tare weight ({slip.tare_weight_kg})"

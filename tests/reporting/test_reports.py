@@ -184,3 +184,83 @@ def test_arrears_report_rejects_negative_payment(tmp_path):
             2026,
             tmp_path
         )
+
+
+def test_export_consolidated_reports(tmp_path):
+    from datetime import date
+    from src.accounting.allocation import DeliveryLedger, PaymentAllocationRecord
+    from src.accounting.reconciliation import DeliveryReconciliation, SeasonReconciliationSummary
+    from src.models.loan import LoanRecord
+    from src.reporting.arrears import export_arrears_summary
+    from src.reporting.bills import export_fortnightly_cane_bill
+    from src.reporting.statements import export_grower_statement
+
+    grower, delivery, pricing, payment, _ = create_test_data()
+
+    bill_path = export_fortnightly_cane_bill(
+        fortnight_id="FN_11_1",
+        deliveries=[delivery],
+        growers_map={grower.grower_id: grower},
+        pricing_map={pricing.weighment_id: pricing},
+        recovery_pct=Decimal("10.25"),
+        output_dir=tmp_path,
+    )
+    assert bill_path.exists()
+    assert "Ravi Kumar" in bill_path.read_text(encoding="utf-8")
+
+    ledger = DeliveryLedger(
+        weighment_id="W001",
+        grower_id="G001",
+        delivery_date=date(2026, 11, 1),
+        net_principal_due=Decimal("26116"),
+        principal_paid=Decimal("20000"),
+    )
+    alloc = PaymentAllocationRecord(
+        payment_id="P001",
+        weighment_id="W001",
+        grower_id="G001",
+        payment_date=date(2026, 11, 24),
+        interest_allocated=Decimal("0"),
+        principal_allocated=Decimal("20000"),
+        unallocated_remainder=Decimal("0"),
+    )
+    loan = LoanRecord("L001", "G001", Decimal("5000"), Decimal("5000"))
+    stmt_path = export_grower_statement(
+        grower=grower,
+        deliveries=[delivery],
+        pricing_map={pricing.weighment_id: pricing},
+        ledgers=[ledger],
+        allocations=[alloc],
+        payments=[payment],
+        loan=loan,
+        loan_deducted=Decimal("5000"),
+        output_dir=tmp_path,
+    )
+    assert stmt_path.exists()
+    stmt_text = stmt_path.read_text(encoding="utf-8")
+    assert "Ravi Kumar" in stmt_text
+    assert "NET BALANCE DUE TO GROWER : ₹6116" in stmt_text
+
+    summary = SeasonReconciliationSummary(
+        total_deliveries=1,
+        total_interim_amount=Decimal("26116"),
+        total_final_amount=Decimal("26500"),
+        net_adjustment=Decimal("384"),
+        total_arrears_payable=Decimal("384"),
+        total_clawback_receivable=Decimal("0"),
+        delivery_records=[
+            DeliveryReconciliation(
+                weighment_id="W001",
+                grower_id="G001",
+                interim_recovery=Decimal("10.25"),
+                final_recovery=Decimal("10.35"),
+                interim_net_amount=Decimal("26116"),
+                final_net_amount=Decimal("26500"),
+                adjustment_amount=Decimal("384"),
+                is_clawback=False,
+            )
+        ],
+    )
+    arrears_path = export_arrears_summary(summary, tmp_path)
+    assert arrears_path.exists()
+    assert "TRUE-UP" in arrears_path.read_text(encoding="utf-8")

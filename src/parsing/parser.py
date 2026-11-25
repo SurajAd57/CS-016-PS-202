@@ -5,7 +5,7 @@ Combines generic CSV structural validation (Tarun S) with domain model parsers.
 
 import csv
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import List, Optional, Sequence, Union
 
@@ -141,6 +141,52 @@ def parse_datetime(dt_str: str) -> datetime:
     return datetime.fromisoformat(s)
 
 
+def _parse_decimal(
+    raw: str,
+    field_name: str,
+    row_num: int,
+    min_val: Optional[Decimal] = None,
+    max_val: Optional[Decimal] = None,
+) -> Decimal:
+    try:
+        value = Decimal(raw.strip())
+    except InvalidOperation as error:
+        raise CSVValidationError(
+            f"Invalid numeric value for '{field_name}' in row {row_num}: {raw!r}."
+        ) from error
+
+    if not value.is_finite():
+        raise CSVValidationError(
+            f"Non-finite numeric value for '{field_name}' in row {row_num}."
+        )
+    if min_val is not None and value < min_val:
+        raise CSVValidationError(
+            f"Value for '{field_name}' in row {row_num} cannot be less than {min_val}."
+        )
+    if max_val is not None and value > max_val:
+        raise CSVValidationError(
+            f"Value for '{field_name}' in row {row_num} cannot exceed {max_val}."
+        )
+    return value
+
+
+def _parse_datetime_field(raw: str, field_name: str, row_num: int) -> datetime:
+    try:
+        return parse_datetime(raw)
+    except ValueError as error:
+        raise CSVValidationError(
+            f"Invalid date/timestamp for '{field_name}' in row {row_num}: {raw!r}."
+        ) from error
+
+
+def _check_unique_id(seen: set[str], value: str, field_name: str, row_num: int) -> None:
+    if value in seen:
+        raise CSVValidationError(
+            f"Duplicate {field_name} '{value}' in row {row_num}."
+        )
+    seen.add(value)
+
+
 def parse_growers_csv(file_path: Union[str, Path]) -> List[Grower]:
     records = load_validated_csv(
         file_path,
@@ -148,10 +194,13 @@ def parse_growers_csv(file_path: Union[str, Path]) -> List[Grower]:
         required_fields=["grower_id"],
     )
     growers: List[Grower] = []
-    for row in records:
+    seen_ids: set[str] = set()
+    for row_num, row in enumerate(records, start=2):
         grower_id = row["grower_id"]
+        _check_unique_id(seen_ids, grower_id, "grower_id", row_num)
         name = row.get("grower_name") or row.get("name", "")
-        distance = Decimal(row.get("plot_distance_km") or row.get("distance_km") or "0")
+        raw_distance = row.get("plot_distance_km") or row.get("distance_km") or "0"
+        distance = _parse_decimal(raw_distance, "plot_distance_km", row_num, min_val=Decimal("0"))
         harvest_mode = row.get("harvesting_mode") or row.get("harvest_mode") or "self"
         zone = row.get("zone", "Zone-1").strip() or "Zone-1"
         variety = row.get("variety", "Co-0238").strip() or "Co-0238"
@@ -187,15 +236,31 @@ def parse_weighments_csv(file_path: Union[str, Path]) -> List[WeighmentSlip]:
         required_fields=required,
     )
     weighments: List[WeighmentSlip] = []
-    for row in records:
+    seen_ids: set[str] = set()
+    for row_num, row in enumerate(records, start=2):
+        weighment_id = row["weighment_id"]
+        _check_unique_id(seen_ids, weighment_id, "weighment_id", row_num)
+        gross = _parse_decimal(row["gross_weight_kg"], "gross_weight_kg", row_num, min_val=Decimal("0"))
+        tare = _parse_decimal(row["tare_weight_kg"], "tare_weight_kg", row_num, min_val=Decimal("0"))
+        if tare > gross:
+            raise CSVValidationError(
+                f"Tare weight exceeds gross weight in row {row_num} ({tare} > {gross})."
+            )
+        harvest_ts = _parse_datetime_field(row["harvest_timestamp"], "harvest_timestamp", row_num)
+        delivery_ts = _parse_datetime_field(row["delivery_timestamp"], "delivery_timestamp", row_num)
+        if delivery_ts < harvest_ts:
+            raise CSVValidationError(
+                f"Delivery timestamp is before harvest timestamp in row {row_num}."
+            )
+
         weighments.append(
             WeighmentSlip(
-                weighment_id=row["weighment_id"],
+                weighment_id=weighment_id,
                 grower_id=row["grower_id"],
-                gross_weight_kg=Decimal(row["gross_weight_kg"]),
-                tare_weight_kg=Decimal(row["tare_weight_kg"]),
-                harvest_timestamp=parse_datetime(row["harvest_timestamp"]),
-                delivery_timestamp=parse_datetime(row["delivery_timestamp"]),
+                gross_weight_kg=gross,
+                tare_weight_kg=tare,
+                harvest_timestamp=harvest_ts,
+                delivery_timestamp=delivery_ts,
             )
         )
     return weighments
@@ -208,15 +273,34 @@ def parse_recovery_csv(file_path: Union[str, Path]) -> List[RecoveryRecord]:
         required_fields=["fortnight_id", "recovery_percentage"],
     )
     recoveries: List[RecoveryRecord] = []
-    for row in records:
-        season = int(row.get("season_year") or 2026)
+    seen_ids: set[str] = set()
+    for row_num, row in enumerate(records, start=2):
+        fortnight_id = row["fortnight_id"]
+        _check_unique_id(seen_ids, fortnight_id, "fortnight_id", row_num)
+        raw_season = row.get("season_year") or "2026"
+        try:
+            season = int(raw_season)
+        except ValueError as error:
+            raise CSVValidationError(
+                f"Invalid season_year in row {row_num}: {raw_season!r}."
+            ) from error
+        if season < 1:
+            raise CSVValidationError(f"season_year must be positive in row {row_num}.")
+
+        pct = _parse_decimal(
+            row["recovery_percentage"],
+            "recovery_percentage",
+            row_num,
+            min_val=Decimal("0"),
+            max_val=Decimal("100"),
+        )
         is_final_raw = str(row.get("is_final_recovery", "false")).strip().lower()
         is_final = is_final_raw in ("true", "1", "yes")
         recoveries.append(
             RecoveryRecord(
                 season_year=season,
-                fortnight_id=row["fortnight_id"],
-                recovery_percentage=Decimal(row["recovery_percentage"]),
+                fortnight_id=fortnight_id,
+                recovery_percentage=pct,
                 is_final_recovery=is_final,
             )
         )
@@ -231,13 +315,19 @@ def parse_payments_csv(file_path: Union[str, Path]) -> List[PaymentRecord]:
         required_fields=required,
     )
     payments: List[PaymentRecord] = []
-    for row in records:
+    seen_ids: set[str] = set()
+    for row_num, row in enumerate(records, start=2):
+        payment_id = row["payment_id"]
+        _check_unique_id(seen_ids, payment_id, "payment_id", row_num)
+        payment_date = _parse_datetime_field(row["payment_date"], "payment_date", row_num)
+        amount = _parse_decimal(row["amount"], "amount", row_num, min_val=Decimal("0"))
+
         payments.append(
             PaymentRecord(
-                payment_id=row["payment_id"],
+                payment_id=payment_id,
                 grower_id=row["grower_id"],
-                payment_date=parse_datetime(row["payment_date"]),
-                amount=Decimal(row["amount"]),
+                payment_date=payment_date,
+                amount=amount,
             )
         )
     return payments
@@ -251,13 +341,21 @@ def parse_loans_csv(file_path: Union[str, Path]) -> List[LoanRecord]:
         required_fields=required,
     )
     loans: List[LoanRecord] = []
-    for row in records:
+    seen_ids: set[str] = set()
+    for row_num, row in enumerate(records, start=2):
+        loan_id = row["loan_id"]
+        _check_unique_id(seen_ids, loan_id, "loan_id", row_num)
+        loan_amt = _parse_decimal(row["loan_amount"], "loan_amount", row_num, min_val=Decimal("0"))
+        out_amt = _parse_decimal(
+            row["outstanding_amount"], "outstanding_amount", row_num, min_val=Decimal("0")
+        )
+
         loans.append(
             LoanRecord(
-                loan_id=row["loan_id"],
+                loan_id=loan_id,
                 grower_id=row["grower_id"],
-                loan_amount=Decimal(row["loan_amount"]),
-                outstanding_amount=Decimal(row["outstanding_amount"]),
+                loan_amount=loan_amt,
+                outstanding_amount=out_amt,
             )
         )
     return loans
