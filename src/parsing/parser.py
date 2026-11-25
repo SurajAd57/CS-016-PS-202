@@ -1,156 +1,100 @@
 
-"""
-CSV Parsing and Validation Module
-Project: CS-016-PS-202
-Developer: Tarun S
-
-Responsibilities:
-- CSV file reading
-- Header validation
-- Empty value validation
-- CSV row validation
-- Data loading
-"""
-
 import csv
 from pathlib import Path
-from typing import Optional
 
 
-class CSVValidationError(Exception):
-    """Raised when CSV input validation fails."""
-    pass
+class CSVValidationError(ValueError):
+    """Raised when a CSV file fails validation."""
 
 
-def read_csv(file_path: str) -> list[dict]:
-    """
-    Read a CSV file and return its records as dictionaries.
+def read_csv(file_path):
+    """Read a CSV file and return its rows as dictionaries."""
 
-    Args:
-        file_path: Path to the CSV file.
-
-    Returns:
-        List of dictionaries containing CSV records.
-    """
     path = Path(file_path)
 
     if not path.exists():
-        raise FileNotFoundError(f"CSV file not found: {file_path}")
-
-    if not path.is_file():
-        raise CSVValidationError("The supplied path is not a file.")
+        raise FileNotFoundError(f"File not found: {path}")
 
     if path.suffix.lower() != ".csv":
-        raise CSVValidationError("Only CSV files are supported.")
+        raise CSVValidationError("Input file must have a .csv extension.")
 
     try:
-        with path.open(
-            mode="r",
-            encoding="utf-8-sig",
-            newline=""
-        ) as file:
-            reader = csv.DictReader(file)
+        with path.open("r", encoding="utf-8-sig", newline="") as file:
+            # Ignore blank lines before the header.
+            lines = (line for line in file if line.strip())
+
+            reader = csv.DictReader(lines)
 
             if not reader.fieldnames:
-                raise CSVValidationError(
-                    "CSV file is empty or has no header."
-                )
+                raise CSVValidationError("CSV file is empty or has no header.")
 
-            headers = [
-                header.strip() if header else ""
-                for header in reader.fieldnames
-            ]
+            headers = [header.strip() for header in reader.fieldnames]
 
             if any(not header for header in headers):
-                raise CSVValidationError(
-                    "CSV contains an empty column name."
-                )
+                raise CSVValidationError("CSV contains a blank column name.")
 
             if len(headers) != len(set(headers)):
-                raise CSVValidationError(
-                    "CSV contains duplicate column names."
-                )
+                raise CSVValidationError("CSV contains duplicate column names.")
 
             records = []
 
             for row_number, row in enumerate(reader, start=2):
                 if None in row:
                     raise CSVValidationError(
-                        f"Unexpected extra columns at row {row_number}."
+                        f"Extra values found in row {row_number}."
                     )
 
-                cleaned_row = {
-                    key.strip(): (
-                        value.strip() if value is not None else ""
-                    )
+                cleaned = {
+                    key.strip(): (value.strip() if value else "")
                     for key, value in row.items()
                 }
 
-                # Ignore completely empty rows.
-                if not any(cleaned_row.values()):
+                if not any(cleaned.values()):
                     continue
 
-                records.append(cleaned_row)
+                records.append(cleaned)
 
             return records
 
     except UnicodeDecodeError as error:
-        raise CSVValidationError(
-            "CSV file must use UTF-8 encoding."
-        ) from error
-
+        raise CSVValidationError("CSV must use UTF-8 encoding.") from error
     except csv.Error as error:
-        raise CSVValidationError(
-            f"Unable to parse CSV: {error}"
-        ) from error
+        raise CSVValidationError(f"Invalid CSV format: {error}") from error
 
 
-def validate_csv_columns(
-    records: list[dict],
-    required_columns: list[str]
-) -> bool:
-    """
-    Validate whether required columns exist in the CSV.
-    """
+def validate_csv_columns(records, required_columns):
+    """Check whether all required columns are present."""
+
     if not records:
         raise CSVValidationError("CSV contains no data records.")
 
     actual_columns = set(records[0].keys())
-    missing_columns = set(required_columns) - actual_columns
+    missing = set(required_columns) - actual_columns
 
-    if missing_columns:
+    if missing:
         raise CSVValidationError(
-            f"Missing required columns: {sorted(missing_columns)}"
+            f"Missing required columns: {', '.join(sorted(missing))}"
         )
 
     return True
 
 
-def validate_required_values(
-    records: list[dict],
-    required_fields: list[str]
-) -> bool:
-    """
-    Validate that required fields are not empty.
-    """
+def validate_required_values(records, required_fields):
+    """Check that required fields are not blank."""
+
     for row_number, record in enumerate(records, start=2):
         for field in required_fields:
             if not record.get(field, "").strip():
                 raise CSVValidationError(
-                    f"Missing value for '{field}' at row {row_number}."
+                    f"Missing value for '{field}' in row {row_number}."
                 )
 
     return True
 
 
-def load_validated_csv(
-    file_path: str,
-    required_columns: list[str],
-    required_fields: Optional[list[str]] = None
-) -> list[dict]:
-    """
-    Read and validate a CSV file in one operation.
-    """
+def load_validated_csv(file_path, required_columns, required_fields=None):
+    """Read and validate a CSV file."""
+
     records = read_csv(file_path)
 
     validate_csv_columns(records, required_columns)
