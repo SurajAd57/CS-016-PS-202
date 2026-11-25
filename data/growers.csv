@@ -1,0 +1,6 @@
+grower_id,grower_name,plot_distance_km,harvesting_mode,zone,variety,has_instalment_agreement
+G001,Ramesh Patel,8.0,mill_mechanical,Zone-1,Co-0238,true
+G002,Suresh Kumar,25.0,mill_manual,Zone-2,Co-86032,false
+G003,Anita Sharma,50.0,self,Zone-3,Co-0238,true
+G004,Balwant Singh,60.0,mill_mechanical,Zone-4,Co-92005,true
+G005,Deepa Patil,15.0,mill_manual,Zone-1,Co-86032,false

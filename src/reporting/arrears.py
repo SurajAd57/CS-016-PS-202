@@ -1,24 +1,6 @@
 
-"""
-Season-End Arrears Reporting Engine
-Project: CS-016-PS-202
-Developer: Tarun S
-
-Generates:
-1. Grower-wise season-end statements
-2. Total cane amount
-3. Total payments received
-4. Outstanding balances
-5. Season-end financial summary
-
-Note:
-This is a provisional reporting calculation.
-Final balances must be reconciled with the accounting
-engine's FIFO allocation, interest and clawback results.
-"""
-
-from pathlib import Path
 from decimal import Decimal, ROUND_HALF_UP
+from pathlib import Path
 
 from src.models.grower import Grower
 from src.models.pricing_result import PricingResult
@@ -34,7 +16,7 @@ def format_amount(amount: Decimal) -> str:
         Decimal("0.01"),
         rounding=ROUND_HALF_UP
     )
-    return f"Rs. {rounded:,.2f}"
+    return f"{rounded:,.2f}"
 
 
 def generate_season_end_arrears_report(
@@ -47,24 +29,14 @@ def generate_season_end_arrears_report(
     """
     Generate a provisional season-end arrears report.
 
-    Inputs must contain records belonging to the requested
-    season. PaymentRecord does not contain a season identifier,
-    so the caller must supply the correct season's payments.
+    Outstanding balance = Net cane amount - Payments received.
 
-    Outstanding = Net cane amount - Payments received.
-
-    Positive balance means outstanding.
-    Negative balance means excess payment / credit.
-
-    Returns:
-        Path of the generated report.
+    Final accounting reconciliation, FIFO allocation,
+    interest and clawback adjustments are handled separately.
     """
 
     if season_year < 1:
-        raise ValueError("Season year must be a positive year.")
-
-    if any(p.amount < 0 for p in payments):
-        raise ValueError("Payment amount cannot be negative.")
+        raise ValueError("Season year must be positive.")
 
     grower_ids = [g.grower_id for g in growers]
 
@@ -78,6 +50,7 @@ def generate_season_end_arrears_report(
             raise ValueError(
                 f"Unknown grower in pricing result: {result.grower_id}"
             )
+
         if result.net_cane_amount < 0:
             raise ValueError("Net cane amount cannot be negative.")
 
@@ -86,6 +59,9 @@ def generate_season_end_arrears_report(
             raise ValueError(
                 f"Unknown grower in payment: {payment.grower_id}"
             )
+
+        if payment.amount < 0:
+            raise ValueError("Payment amount cannot be negative.")
 
     cane_amounts = {
         grower_id: Decimal("0")
@@ -114,7 +90,7 @@ def generate_season_end_arrears_report(
         f"{'Cane Amount':>16}"
         f"{'Payments':>16}"
         f"{'Balance':>17}",
-        "-" * 85,
+        "-" * 85
     ]
 
     total_cane = Decimal("0")
@@ -159,13 +135,13 @@ def generate_season_end_arrears_report(
         "This is a provisional season-end summary.",
         "Final balances must be reconciled with accounting records",
         "including FIFO allocation, delay interest, recoveries",
-        "and applicable clawback adjustments.",
+        "and applicable clawback adjustments."
     ])
 
     folder = Path(output_dir)
     folder.mkdir(parents=True, exist_ok=True)
 
-    file_path = folder / f"ARREARS_SUMMARY_{season_year}.txt"
+    file_path = folder / "ARREARS_SUMMARY.txt"
 
     file_path.write_text(
         "\n".join(lines),
@@ -173,3 +149,8 @@ def generate_season_end_arrears_report(
     )
 
     return file_path
+def export_arrears_summary(*args, **kwargs):
+    """
+    Backward-compatible wrapper for the arrears summary exporter.
+    """
+    return generate_season_end_arrears_report(*args, **kwargs)

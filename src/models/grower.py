@@ -8,4 +8,6 @@ class Grower:
     grower_name: str
     plot_distance_km: Decimal
     harvesting_mode: str
+    zone: str = "Zone-1"
+    variety: str = "Co-0238"
     has_instalment_agreement: bool = False
