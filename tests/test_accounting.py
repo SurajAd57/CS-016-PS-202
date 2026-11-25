@@ -352,3 +352,73 @@ def test_crop_loan_recovery_manager_per_disbursement():
     assert e3.remaining_loan_balance == Decimal("0")
     assert manager.get_total_recovered("G500") == Decimal("8000")
     assert manager.get_remaining_balance("G500") == Decimal("0")
+
+
+def test_reconciliation_30_day_deadline_and_historical_interest_immunity(tmp_path):
+    from pathlib import Path
+    from src.main import run_engine
+
+    grower = Grower(
+        grower_id="G600",
+        grower_name="Meena Devi",
+        plot_distance_km=Decimal("10.0"),
+        harvesting_mode="self",
+    )
+    delivery = WeighedDelivery(
+        weighment_id="W600",
+        grower_id="G600",
+        gross_weight_kg=Decimal("11000"),
+        tare_weight_kg=Decimal("1000"),
+        trash_reduction_pct=Decimal("1.0"),
+        staling_reduction_pct=Decimal("0.0"),
+        net_weight_kg=Decimal("9900"),
+        billable_weight_kg=Decimal("9900"),
+        billable_tonnes=Decimal("9.900"),
+    )
+    interim_pricing = price_delivery(delivery, grower, Decimal("10.25"))
+
+    engine = FIFOAllocationEngine()
+    engine.register_delivery("W600", "G600", date(2026, 11, 1), interim_pricing.net_cane_amount)
+    # Late payment on Nov 25 -> accrues historical delay interest
+    engine.allocate_payment("P600", "G600", date(2026, 11, 25), Decimal("10000"))
+    ledger = engine.grower_ledgers["G600"][0]
+    hist_interest_before = ledger.accrued_interest
+    interim_due_before = ledger.total_outstanding
+    assert hist_interest_before > Decimal("0")
+
+    close_date = date(2026, 11, 30)
+    summary = reconcile_season_end(
+        [delivery],
+        {"G600": grower},
+        {"W600": interim_pricing},
+        final_season_recovery=Decimal("9.50"),
+        season_close_date=close_date,
+        grower_ledgers_map=engine.grower_ledgers,
+    )
+
+    assert summary.season_close_date == date(2026, 11, 30)
+    assert summary.settlement_deadline_date == date(2026, 12, 30)
+
+    g_recon = summary.grower_summaries["G600"]
+    assert g_recon.settlement_type == "CLAWBACK"
+    assert g_recon.adjustment_amount < Decimal("0")
+    assert g_recon.historical_interest_accrued == hist_interest_before
+    assert ledger.accrued_interest == hist_interest_before
+    assert g_recon.final_reconciled_balance == interim_due_before + g_recon.adjustment_amount
+
+    # End-to-end check on project sample data
+    run_engine(
+        growers_file=Path("data/growers.csv"),
+        weighments_file=Path("data/weighments.csv"),
+        recovery_file=Path("data/recovery.csv"),
+        payments_file=Path("data/payments.csv"),
+        loans_file=Path("data/loans.csv"),
+        final_season_recovery=Decimal("10.35"),
+        out_dir=tmp_path,
+    )
+    arrears_text = (tmp_path / "ARREARS_SUMMARY.txt").read_text(encoding="utf-8")
+    g001_text = (tmp_path / "STATEMENT_GROWER_G001.txt").read_text(encoding="utf-8")
+    assert "Settlement Deadline (30 Days): 2026-12-19" in arrears_text
+    assert "GROWER-WISE RECONCILED BALANCES" in arrears_text
+    assert "SEASON-END TRUE-UP / CLAWBACK RECONCILIATION" in g001_text
+    assert "FINAL RECONCILED BALANCE" in g001_text

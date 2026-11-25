@@ -137,13 +137,20 @@ def export_arrears_summary(
         "=" * 105,
         "SUGAR MILL CANE ACCOUNTS DEPARTMENT — SEASON-END ARREARS & CLAWBACK AUDIT SUMMARY",
         "BR-02: True-up/Clawback settled within 30 days of season close",
+    ]
+    if summary.season_close_date and summary.settlement_deadline_date:
+        lines.append(
+            f"Season Close Date: {summary.season_close_date} | "
+            f"Settlement Deadline (30 Days): {summary.settlement_deadline_date}"
+        )
+    lines.extend([
         "=" * 105,
         (
             f"{'Weighment ID':<14} {'Grower ID':<12} {'Interim Rec%':>13} {'Final Rec%':>11} "
             f"{'Interim Net(₹)':>15} {'Final Net(₹)':>13} {'Adjustment(₹)':>14} {'Type':<10}"
         ),
         "-" * 105,
-    ]
+    ])
 
     for rec in summary.delivery_records:
         adj_type = "CLAWBACK" if rec.is_clawback else "TRUE-UP"
@@ -166,6 +173,31 @@ def export_arrears_summary(
         f"Total Arrears Payable (Mill)   : ₹{summary.total_arrears_payable}",
         f"Total Clawback Debit (Growers) : ₹{summary.total_clawback_receivable}",
         f"Net Season Adjustment          : ₹{summary.net_adjustment}",
+    ])
+
+    if summary.grower_summaries:
+        lines.extend([
+            "-" * 105,
+            "GROWER-WISE RECONCILED BALANCES (HISTORICAL DELAY INTEREST PRESERVED):",
+            (
+                f"{'Grower ID':<12} {'Interim Due(₹)':>15} {'Adj(₹)':>12} "
+                f"{'Hist Int(₹)':>13} {'Final Balance(₹)':>18} {'Type':<12}"
+            ),
+            "-" * 105,
+        ])
+        for g_id in sorted(summary.grower_summaries.keys()):
+            gs = summary.grower_summaries[g_id]
+            adj_str = (
+                f"+₹{gs.adjustment_amount}"
+                if gs.adjustment_amount >= Decimal("0")
+                else f"-₹{abs(gs.adjustment_amount)}"
+            )
+            lines.append(
+                f"{gs.grower_id:<12} {gs.interim_balance_due:>15} {adj_str:>12} "
+                f"{gs.historical_interest_accrued:>13} {gs.final_reconciled_balance:>18} {gs.settlement_type:<12}"
+            )
+
+    lines.extend([
         "=" * 105,
         "NOTE: True-up arrears are payable within 30 days of season closure.",
         "Clawback adjustments do not retroactively alter historical delay interest already settled.",

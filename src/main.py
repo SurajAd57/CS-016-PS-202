@@ -168,13 +168,21 @@ def run_engine(
         )
 
     # 5. End-of-Season True-Up & Clawback Reconciliation
+    season_close_date = max(weighment_date_map.values()) if weighment_date_map else None
     print(f"-> Reconciling season-end true-up/clawback at {final_season_recovery}% final recovery...")
     recon_summary = reconcile_season_end(
         deliveries=deliveries,
         growers_map=growers_map,
         interim_results_map=interim_pricing_map,
         final_season_recovery=final_season_recovery,
+        season_close_date=season_close_date,
+        grower_ledgers_map=allocation_engine.grower_ledgers,
     )
+    if recon_summary.settlement_deadline_date:
+        print(
+            f"   Season close: {recon_summary.season_close_date} | "
+            f"Settlement deadline (30 days): {recon_summary.settlement_deadline_date}"
+        )
 
     # 6. Generate Reports
     print(f"-> Generating output reports to {out_dir}...")
@@ -201,6 +209,7 @@ def run_engine(
         loan_ded = loan_manager.get_total_recovered(grower.grower_id)
         g_loan_entries = loan_manager.recovery_history.get(grower.grower_id, [])
         g_instalments = instalment_validations_by_grower.get(grower.grower_id, [])
+        g_recon = recon_summary.grower_summaries.get(grower.grower_id)
 
         export_grower_statement(
             grower=grower,
@@ -214,6 +223,8 @@ def run_engine(
             output_dir=out_dir,
             instalment_validations=g_instalments,
             loan_recovery_entries=g_loan_entries,
+            reconciliation=g_recon,
+            settlement_deadline=recon_summary.settlement_deadline_date,
         )
     print(f"   Generated: {len(growers)} Grower Payment Statements")
 

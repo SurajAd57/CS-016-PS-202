@@ -23,6 +23,8 @@ from .allocation import (
 )
 from .reconciliation import (
     DeliveryReconciliation,
+    GrowerReconciliationBalance,
+    RECONCILIATION_SETTLEMENT_DAYS,
     SeasonReconciliationSummary,
     reconcile_season_end,
 )
@@ -44,6 +46,8 @@ __all__ = [
     "PaymentAllocationRecord",
     "FIFOAllocationEngine",
     "DeliveryReconciliation",
+    "GrowerReconciliationBalance",
+    "RECONCILIATION_SETTLEMENT_DAYS",
     "SeasonReconciliationSummary",
     "reconcile_season_end",
 ]
