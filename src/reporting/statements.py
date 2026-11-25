@@ -4,6 +4,7 @@ from typing import Dict, List, Optional, Union
 
 from src.accounting.allocation import DeliveryLedger, PaymentAllocationRecord
 from src.accounting.instalments import InstalmentValidationResult
+from src.accounting.loans import LoanRecoveryEntry
 from src.models.grower import Grower
 from src.models.loan import LoanRecord
 from src.models.payment import PaymentRecord
@@ -22,6 +23,7 @@ def export_grower_statement(
     loan_deducted: Decimal,
     output_dir: Union[str, Path],
     instalment_validations: Optional[List[InstalmentValidationResult]] = None,
+    loan_recovery_entries: Optional[List[LoanRecoveryEntry]] = None,
 ) -> Path:
     out_path = Path(output_dir) / f"STATEMENT_GROWER_{grower.grower_id}.txt"
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -88,6 +90,16 @@ def export_grower_statement(
         lines.append(f"Initial Loan Outstanding : ₹{loan.outstanding_amount}")
         lines.append(f"Loan Amount Recovered    : ₹{loan_deducted}")
         lines.append(f"Remaining Loan Balance   : ₹{remaining_loan}")
+        if loan_recovery_entries:
+            lines.append(
+                f"{'Payment ID':<12} {'Date':<12} {'Gross(₹)':>12} {'Loan Ded(₹)':>13} {'Net Cash(₹)':>13} {'Rem Loan(₹)':>13}"
+            )
+            lines.append("-" * 95)
+            for entry in loan_recovery_entries:
+                lines.append(
+                    f"{entry.payment_id:<12} {str(entry.payment_date):<12} {entry.gross_disbursement:>12} "
+                    f"{entry.loan_deducted:>13} {entry.net_cash_disbursed:>13} {entry.remaining_loan_balance:>13}"
+                )
     else:
         lines.append("No active crop loan on file.")
     lines.append("")

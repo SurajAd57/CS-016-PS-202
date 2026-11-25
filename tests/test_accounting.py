@@ -6,7 +6,8 @@ from src.models.grower import Grower
 from src.models.weighed_delivery import WeighedDelivery
 from src.pricing.pricing import price_delivery
 from src.accounting.interest import calculate_delay_days, calculate_delay_interest
-from src.accounting.loans import deduct_crop_loan
+from src.accounting.loans import CropLoanRecoveryManager, deduct_crop_loan
+from src.models.loan import LoanRecord
 from src.accounting.instalments import (
     evaluate_delivery_instalment_compliance,
     validate_instalment_agreement,
@@ -285,3 +286,69 @@ def test_end_to_end_engine_reports_instalment_compliance(tmp_path):
     assert "INSTALMENT AGREEMENT COMPLIANCE" in g001_stmt
     assert "VALID" in g001_stmt
     assert "VOID" in g003_stmt
+    assert "Loan Ded(₹)" in g001_stmt
+    assert "12000" in g001_stmt
+
+
+def test_fifo_multi_date_partial_payments_accrues_incremental_interest():
+    engine = FIFOAllocationEngine()
+    # Nov 1 delivery -> Day 14 is Nov 15
+    engine.register_delivery("W400", "G400", date(2026, 11, 1), Decimal("10000"))
+
+    # Payment 1 on Nov 25 (10 delay days): interest = 10000 * 0.15 * 10 / 365 = 41
+    allocs1 = engine.allocate_payment("P401", "G400", date(2026, 11, 25), Decimal("6000"))
+    assert len(allocs1) == 1
+    assert allocs1[0].interest_allocated == Decimal("41")
+    assert allocs1[0].principal_allocated == Decimal("5959")
+
+    # Payment 2 on Dec 5 (10 more delay days on remaining 4041 principal -> 17)
+    allocs2 = engine.allocate_payment("P402", "G400", date(2026, 12, 5), Decimal("4058"))
+    assert len(allocs2) == 1
+    assert allocs2[0].interest_allocated == Decimal("17")
+    assert allocs2[0].principal_allocated == Decimal("4041")
+    assert allocs2[0].unallocated_remainder == Decimal("0")
+    assert engine.grower_ledgers["G400"][0].is_fully_settled
+
+
+def test_fifo_early_partial_payment_before_day_14_then_late_balance():
+    engine = FIFOAllocationEngine()
+    engine.register_delivery("W401", "G401", date(2026, 11, 1), Decimal("10000"))
+
+    # Paid before Day 14 (Nov 10): 0 delay interest
+    allocs1 = engine.allocate_payment("P403", "G401", date(2026, 11, 10), Decimal("6000"))
+    assert allocs1[0].interest_allocated == Decimal("0")
+    assert allocs1[0].principal_allocated == Decimal("6000")
+
+    # Remaining 4000 paid on Nov 25 (10 delay days past Nov 15 -> 4000 * 0.15 * 10 / 365 = 16)
+    allocs2 = engine.allocate_payment("P404", "G401", date(2026, 11, 25), Decimal("4016"))
+    assert allocs2[0].interest_allocated == Decimal("16")
+    assert allocs2[0].principal_allocated == Decimal("4000")
+    assert engine.grower_ledgers["G401"][0].is_fully_settled
+
+
+def test_crop_loan_recovery_manager_per_disbursement():
+    manager = CropLoanRecoveryManager([
+        LoanRecord(
+            loan_id="L500",
+            grower_id="G500",
+            loan_amount=Decimal("10000"),
+            outstanding_amount=Decimal("8000"),
+        )
+    ])
+
+    e1 = manager.process_disbursement("P1", "G500", date(2026, 11, 10), Decimal("6000"))
+    assert e1.loan_deducted == Decimal("3000")
+    assert e1.net_cash_disbursed == Decimal("3000")
+    assert e1.remaining_loan_balance == Decimal("5000")
+
+    e2 = manager.process_disbursement("P2", "G500", date(2026, 11, 20), Decimal("6000"))
+    assert e2.loan_deducted == Decimal("3000")
+    assert e2.net_cash_disbursed == Decimal("3000")
+    assert e2.remaining_loan_balance == Decimal("2000")
+
+    e3 = manager.process_disbursement("P3", "G500", date(2026, 11, 30), Decimal("6000"))
+    assert e3.loan_deducted == Decimal("2000")
+    assert e3.net_cash_disbursed == Decimal("4000")
+    assert e3.remaining_loan_balance == Decimal("0")
+    assert manager.get_total_recovered("G500") == Decimal("8000")
+    assert manager.get_remaining_balance("G500") == Decimal("0")

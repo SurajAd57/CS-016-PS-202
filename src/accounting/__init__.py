@@ -4,7 +4,12 @@ from .interest import (
     ANNUAL_INTEREST_RATE,
     STATUTORY_DEADLINE_DAYS,
 )
-from .loans import deduct_crop_loan, MAX_LOAN_DEDUCTION_RATIO
+from .loans import (
+    CropLoanRecoveryManager,
+    LoanRecoveryEntry,
+    MAX_LOAN_DEDUCTION_RATIO,
+    deduct_crop_loan,
+)
 from .instalments import (
     InstalmentValidationResult,
     MIN_DAY_14_THRESHOLD_RATIO,
@@ -27,6 +32,8 @@ __all__ = [
     "calculate_delay_interest",
     "ANNUAL_INTEREST_RATE",
     "STATUTORY_DEADLINE_DAYS",
+    "CropLoanRecoveryManager",
+    "LoanRecoveryEntry",
     "deduct_crop_loan",
     "MAX_LOAN_DEDUCTION_RATIO",
     "InstalmentValidationResult",

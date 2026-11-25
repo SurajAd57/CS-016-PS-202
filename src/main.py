@@ -14,7 +14,7 @@ from src.accounting.instalments import (
     InstalmentValidationResult,
     evaluate_delivery_instalment_compliance,
 )
-from src.accounting.loans import deduct_crop_loan
+from src.accounting.loans import CropLoanRecoveryManager
 from src.accounting.reconciliation import reconcile_season_end
 from src.parsing.parser import (
     CSVValidationError,
@@ -157,21 +157,15 @@ def run_engine(
     if void_count:
         print(f"   Instalment compliance: {void_count} delivery agreement(s) flagged VOID (BR-09)")
 
-    # 4. Crop Loan Recovery
-    loan_deductions_map = {}
-    for g in growers:
-        loan = loans_map.get(g.grower_id)
-        if loan:
-            total_net_g = sum(
-                (
-                    interim_pricing_map[d.weighment_id].net_cane_amount
-                    for d in deliveries
-                    if d.grower_id == g.grower_id
-                ),
-                Decimal("0"),
-            )
-            deducted, _, _ = deduct_crop_loan(total_net_g, loan.outstanding_amount)
-            loan_deductions_map[g.grower_id] = deducted
+    # 4. Crop Loan Recovery (BR-06: max 50% per disbursement)
+    loan_manager = CropLoanRecoveryManager(loans)
+    for p in sorted_payments:
+        loan_manager.process_disbursement(
+            payment_id=p.payment_id,
+            grower_id=p.grower_id,
+            payment_date=p.payment_date,
+            disbursement_amount=p.amount,
+        )
 
     # 5. End-of-Season True-Up & Clawback Reconciliation
     print(f"-> Reconciling season-end true-up/clawback at {final_season_recovery}% final recovery...")
@@ -204,7 +198,8 @@ def run_engine(
         g_allocs = allocations_by_grower.get(grower.grower_id, [])
         g_payments = [p for p in payments if p.grower_id == grower.grower_id]
         g_loan = loans_map.get(grower.grower_id)
-        loan_ded = loan_deductions_map.get(grower.grower_id, Decimal("0"))
+        loan_ded = loan_manager.get_total_recovered(grower.grower_id)
+        g_loan_entries = loan_manager.recovery_history.get(grower.grower_id, [])
         g_instalments = instalment_validations_by_grower.get(grower.grower_id, [])
 
         export_grower_statement(
@@ -218,6 +213,7 @@ def run_engine(
             loan_deducted=loan_ded,
             output_dir=out_dir,
             instalment_validations=g_instalments,
+            loan_recovery_entries=g_loan_entries,
         )
     print(f"   Generated: {len(growers)} Grower Payment Statements")
 
