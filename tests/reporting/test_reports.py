@@ -107,3 +107,80 @@ def test_grower_payment_statement(tmp_path):
     assert "20,000.00" in content
     assert "6,116.00" in content
     assert "OUTSTANDING" in content
+
+from src.reporting.arrears import generate_season_end_arrears_report
+
+
+def test_season_end_arrears_report(tmp_path):
+
+    grower, delivery, pricing, payment, recovery = create_test_data()
+
+    result = generate_season_end_arrears_report(
+        [grower],
+        [pricing],
+        [payment],
+        2026,
+        tmp_path
+    )
+
+    assert result.exists()
+
+    content = result.read_text(encoding="utf-8")
+
+    assert "Ravi Kumar" in content
+    assert "26,116.00" in content
+    assert "20,000.00" in content
+    assert "6,116.00" in content
+
+
+def test_arrears_report_with_no_payments(tmp_path):
+
+    grower, delivery, pricing, payment, recovery = create_test_data()
+
+    result = generate_season_end_arrears_report(
+        [grower],
+        [pricing],
+        [],
+        2026,
+        tmp_path
+    )
+
+    content = result.read_text(encoding="utf-8")
+
+    assert "26,116.00" in content
+
+
+def test_arrears_report_rejects_unknown_grower(tmp_path):
+
+    grower, delivery, pricing, payment, recovery = create_test_data()
+
+    pricing.grower_id = "G999"
+
+    import pytest
+
+    with pytest.raises(ValueError):
+        generate_season_end_arrears_report(
+            [grower],
+            [pricing],
+            [],
+            2026,
+            tmp_path
+        )
+
+
+def test_arrears_report_rejects_negative_payment(tmp_path):
+
+    grower, delivery, pricing, payment, recovery = create_test_data()
+
+    payment.amount = Decimal("-100")
+
+    import pytest
+
+    with pytest.raises(ValueError):
+        generate_season_end_arrears_report(
+            [grower],
+            [pricing],
+            [payment],
+            2026,
+            tmp_path
+        )
