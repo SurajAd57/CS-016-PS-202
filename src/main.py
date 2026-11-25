@@ -10,6 +10,10 @@ from pathlib import Path
 from typing import Dict, List
 
 from src.accounting.allocation import FIFOAllocationEngine, PaymentAllocationRecord
+from src.accounting.instalments import (
+    InstalmentValidationResult,
+    evaluate_delivery_instalment_compliance,
+)
 from src.accounting.loans import deduct_crop_loan
 from src.accounting.reconciliation import reconcile_season_end
 from src.parsing.parser import (
@@ -129,6 +133,30 @@ def run_engine(
             allocations_by_grower[p.grower_id] = []
         allocations_by_grower[p.grower_id].extend(allocs)
 
+    # 3b. Instalment Agreement Compliance Validation (BR-09)
+    instalment_validations_by_grower: Dict[str, List[InstalmentValidationResult]] = {}
+    void_count = 0
+    for g in growers:
+        g_ledgers = allocation_engine.grower_ledgers.get(g.grower_id, [])
+        g_allocs = allocations_by_grower.get(g.grower_id, [])
+        validations: List[InstalmentValidationResult] = []
+        for ledger in g_ledgers:
+            res = evaluate_delivery_instalment_compliance(
+                weighment_id=ledger.weighment_id,
+                grower_id=g.grower_id,
+                delivery_date=ledger.delivery_date,
+                net_billable_amount=ledger.net_principal_due,
+                has_agreement=g.has_instalment_agreement,
+                allocations=g_allocs,
+            )
+            validations.append(res)
+            if res.status == "VOID":
+                void_count += 1
+        instalment_validations_by_grower[g.grower_id] = validations
+
+    if void_count:
+        print(f"   Instalment compliance: {void_count} delivery agreement(s) flagged VOID (BR-09)")
+
     # 4. Crop Loan Recovery
     loan_deductions_map = {}
     for g in growers:
@@ -177,6 +205,7 @@ def run_engine(
         g_payments = [p for p in payments if p.grower_id == grower.grower_id]
         g_loan = loans_map.get(grower.grower_id)
         loan_ded = loan_deductions_map.get(grower.grower_id, Decimal("0"))
+        g_instalments = instalment_validations_by_grower.get(grower.grower_id, [])
 
         export_grower_statement(
             grower=grower,
@@ -188,6 +217,7 @@ def run_engine(
             loan=g_loan,
             loan_deducted=loan_ded,
             output_dir=out_dir,
+            instalment_validations=g_instalments,
         )
     print(f"   Generated: {len(growers)} Grower Payment Statements")
 

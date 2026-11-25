@@ -7,7 +7,10 @@ from src.models.weighed_delivery import WeighedDelivery
 from src.pricing.pricing import price_delivery
 from src.accounting.interest import calculate_delay_days, calculate_delay_interest
 from src.accounting.loans import deduct_crop_loan
-from src.accounting.instalments import validate_instalment_agreement
+from src.accounting.instalments import (
+    evaluate_delivery_instalment_compliance,
+    validate_instalment_agreement,
+)
 from src.accounting.allocation import FIFOAllocationEngine
 from src.accounting.reconciliation import reconcile_season_end
 
@@ -174,3 +177,111 @@ def test_season_end_true_up_and_clawback():
     assert summary_lower.total_clawback_receivable > Decimal("0")
     assert summary_lower.total_arrears_payable == Decimal("0")
     assert summary_lower.delivery_records[0].is_clawback
+
+
+def test_delivery_instalment_compliance_59_pct_void():
+    engine = FIFOAllocationEngine()
+    delivery_date = date(2026, 11, 1)
+    engine.register_delivery("W300", "G300", delivery_date, Decimal("10000"))
+
+    # Only 59% paid by Day 14 (Nov 15) -> agreement becomes VOID
+    allocs = engine.allocate_payment("P300", "G300", date(2026, 11, 15), Decimal("5900"))
+    result = evaluate_delivery_instalment_compliance(
+        weighment_id="W300",
+        grower_id="G300",
+        delivery_date=delivery_date,
+        net_billable_amount=Decimal("10000"),
+        has_agreement=True,
+        allocations=allocs,
+    )
+    assert not result.is_valid
+    assert result.status == "VOID"
+    assert result.amount_paid_by_day_14 == Decimal("5900")
+    assert result.min_required_by_day_14 == Decimal("6000")
+
+
+def test_delivery_instalment_compliance_60_pct_valid_and_max_3():
+    engine = FIFOAllocationEngine()
+    delivery_date = date(2026, 11, 1)
+    engine.register_delivery("W301", "G301", delivery_date, Decimal("10000"))
+
+    # 60% paid by Day 14, remaining in 2 more instalments (total 3) -> VALID
+    allocs = []
+    allocs.extend(engine.allocate_payment("P301A", "G301", date(2026, 11, 15), Decimal("6000")))
+    allocs.extend(engine.allocate_payment("P301B", "G301", date(2026, 11, 20), Decimal("2000")))
+    allocs.extend(engine.allocate_payment("P301C", "G301", date(2026, 11, 25), Decimal("2000")))
+
+    valid_res = evaluate_delivery_instalment_compliance(
+        weighment_id="W301",
+        grower_id="G301",
+        delivery_date=delivery_date,
+        net_billable_amount=Decimal("10000"),
+        has_agreement=True,
+        allocations=allocs,
+    )
+    assert valid_res.is_valid
+    assert valid_res.status == "VALID"
+    assert valid_res.instalment_count == 3
+
+    # Adding a 4th instalment breaches max 3 limit -> VOID
+    engine2 = FIFOAllocationEngine()
+    engine2.register_delivery("W302", "G302", delivery_date, Decimal("10000"))
+    allocs4 = []
+    allocs4.extend(engine2.allocate_payment("P1", "G302", date(2026, 11, 10), Decimal("6000")))
+    allocs4.extend(engine2.allocate_payment("P2", "G302", date(2026, 11, 18), Decimal("1000")))
+    allocs4.extend(engine2.allocate_payment("P3", "G302", date(2026, 11, 22), Decimal("1000")))
+    allocs4.extend(engine2.allocate_payment("P4", "G302", date(2026, 11, 28), Decimal("1000")))
+
+    void_res = evaluate_delivery_instalment_compliance(
+        weighment_id="W302",
+        grower_id="G302",
+        delivery_date=delivery_date,
+        net_billable_amount=Decimal("10000"),
+        has_agreement=True,
+        allocations=allocs4,
+    )
+    assert not void_res.is_valid
+    assert void_res.status == "VOID"
+
+
+def test_delivery_instalment_compliance_no_agreement_multiple_payments():
+    engine = FIFOAllocationEngine()
+    delivery_date = date(2026, 11, 1)
+    engine.register_delivery("W303", "G303", delivery_date, Decimal("10000"))
+
+    allocs = []
+    allocs.extend(engine.allocate_payment("P1", "G303", date(2026, 11, 10), Decimal("6000")))
+    allocs.extend(engine.allocate_payment("P2", "G303", date(2026, 11, 20), Decimal("4000")))
+
+    res = evaluate_delivery_instalment_compliance(
+        weighment_id="W303",
+        grower_id="G303",
+        delivery_date=delivery_date,
+        net_billable_amount=Decimal("10000"),
+        has_agreement=False,
+        allocations=allocs,
+    )
+    assert not res.is_valid
+    assert res.status == "VOID"
+
+
+def test_end_to_end_engine_reports_instalment_compliance(tmp_path):
+    from pathlib import Path
+    from src.main import run_engine
+
+    run_engine(
+        growers_file=Path("data/growers.csv"),
+        weighments_file=Path("data/weighments.csv"),
+        recovery_file=Path("data/recovery.csv"),
+        payments_file=Path("data/payments.csv"),
+        loans_file=Path("data/loans.csv"),
+        final_season_recovery=Decimal("10.35"),
+        out_dir=tmp_path,
+    )
+
+    g001_stmt = (tmp_path / "STATEMENT_GROWER_G001.txt").read_text(encoding="utf-8")
+    g003_stmt = (tmp_path / "STATEMENT_GROWER_G003.txt").read_text(encoding="utf-8")
+
+    assert "INSTALMENT AGREEMENT COMPLIANCE" in g001_stmt
+    assert "VALID" in g001_stmt
+    assert "VOID" in g003_stmt
