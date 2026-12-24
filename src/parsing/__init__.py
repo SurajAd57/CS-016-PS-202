@@ -1,4 +1,9 @@
 from .parser import (
+    CSVValidationError,
+    read_csv,
+    validate_csv_columns,
+    validate_required_values,
+    load_validated_csv,
     parse_datetime,
     parse_growers_csv,
     parse_weighments_csv,
@@ -8,6 +13,11 @@ from .parser import (
 )
 
 __all__ = [
+    "CSVValidationError",
+    "read_csv",
+    "validate_csv_columns",
+    "validate_required_values",
+    "load_validated_csv",
     "parse_datetime",
     "parse_growers_csv",
     "parse_weighments_csv",

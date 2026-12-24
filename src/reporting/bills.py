@@ -1,7 +1,11 @@
 
+"""
+Reporting Engine - Cane Bills and Payment Statements.
+"""
+
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
-from typing import List, Dict, Union
+from typing import Dict, List, Union
 
 from src.models.grower import Grower
 from src.models.weighed_delivery import WeighedDelivery
@@ -13,23 +17,17 @@ from src.models.recovery import RecoveryRecord
 OUTPUT_DIR = Path("output")
 
 
-# ============================================================
-# COMMON MONEY FORMATTER
-# ============================================================
-
 def format_money(amount: Decimal) -> str:
     """Format monetary amounts to two decimal places."""
-
     rounded = amount.quantize(
         Decimal("0.01"),
-        rounding=ROUND_HALF_UP
+        rounding=ROUND_HALF_UP,
     )
-
     return f"{rounded:,.2f}"
 
 
 # ============================================================
-# TEAM IMPLEMENTATION: FORTNIGHTLY CANE BILL
+# CONSOLIDATED FORTNIGHTLY CANE BILL
 # ============================================================
 
 def export_fortnightly_cane_bill(
@@ -40,11 +38,7 @@ def export_fortnightly_cane_bill(
     recovery_pct: Decimal,
     output_dir: Union[str, Path],
 ) -> Path:
-    """
-    Generate a consolidated fortnightly cane bill.
-
-    Uses the team's pricing and delivery models.
-    """
+    """Generate a consolidated fortnightly cane bill."""
 
     if not fortnight_id.strip():
         raise ValueError("Fortnight ID cannot be empty.")
@@ -72,11 +66,10 @@ def export_fortnightly_cane_bill(
             f"{'Gross (Rs.)':>11} {'Hrv (Rs.)':>8} "
             f"{'Trn (Rs.)':>8} {'Cess (Rs.)':>8} {'Net (Rs.)':>11}"
         ),
-        "-" * 110
+        "-" * 110,
     ]
 
     for delivery in deliveries:
-
         pricing = pricing_map.get(delivery.weighment_id)
         grower = growers_map.get(delivery.grower_id)
 
@@ -97,14 +90,14 @@ def export_fortnightly_cane_bill(
             tonnes * pricing.harvesting_deduction_per_tonne
         ).quantize(
             Decimal("1"),
-            rounding=ROUND_HALF_UP
+            rounding=ROUND_HALF_UP,
         )
 
         trn = (
             tonnes * pricing.transport_deduction_per_tonne
         ).quantize(
             Decimal("1"),
-            rounding=ROUND_HALF_UP
+            rounding=ROUND_HALF_UP,
         )
 
         cess = (
@@ -114,7 +107,7 @@ def export_fortnightly_cane_bill(
             )
         ).quantize(
             Decimal("1"),
-            rounding=ROUND_HALF_UP
+            rounding=ROUND_HALF_UP,
         )
 
         net = pricing.net_cane_amount
@@ -126,12 +119,10 @@ def export_fortnightly_cane_bill(
         total_cess += cess
         total_net += net
 
-        grower_name = grower.grower_name[:19]
-
         lines.append(
             f"{delivery.weighment_id:<13} "
             f"{grower.grower_id:<10} "
-            f"{grower_name:<20} "
+            f"{grower.grower_name[:19]:<20} "
             f"{tonnes:>8.3f} "
             f"{pricing.frp_rate_per_tonne:>9.2f} "
             f"{gross:>11,.2f} "
@@ -152,19 +143,19 @@ def export_fortnightly_cane_bill(
             f"{total_cess:>8,.0f} "
             f"{total_net:>11,.2f}"
         ),
-        "=" * 110
+        "=" * 110,
     ])
 
     out_path.write_text(
         "\n".join(lines) + "\n",
-        encoding="utf-8"
+        encoding="utf-8",
     )
 
     return out_path
 
 
 # ============================================================
-# BACKWARD-COMPATIBLE: INDIVIDUAL GROWER CANE BILL
+# INDIVIDUAL GROWER FORTNIGHTLY CANE BILL
 # ============================================================
 
 def generate_fortnightly_cane_bill(
@@ -173,25 +164,17 @@ def generate_fortnightly_cane_bill(
     pricing_results: List[PricingResult],
     recovery_record: RecoveryRecord,
     fortnight_id: str,
-    output_dir: Union[str, Path] = OUTPUT_DIR
+    output_dir: Union[str, Path] = OUTPUT_DIR,
 ) -> Path:
-    """
-    Generate a fortnightly cane bill for an individual grower.
-    """
+    """Generate an individual grower's fortnightly cane bill."""
 
     if not fortnight_id.strip():
         raise ValueError("Fortnight ID cannot be empty.")
 
-    if any(
-        d.grower_id != grower.grower_id
-        for d in deliveries
-    ):
+    if any(d.grower_id != grower.grower_id for d in deliveries):
         raise ValueError("Delivery belongs to another grower.")
 
-    if any(
-        p.grower_id != grower.grower_id
-        for p in pricing_results
-    ):
+    if any(p.grower_id != grower.grower_id for p in pricing_results):
         raise ValueError("Pricing result belongs to another grower.")
 
     pricing_map = {
@@ -218,12 +201,12 @@ def generate_fortnightly_cane_bill(
 
     total_weight = sum(
         (d.billable_weight_kg for d in deliveries),
-        Decimal("0")
+        Decimal("0"),
     )
 
     total_tonnes = sum(
         (d.billable_tonnes for d in deliveries),
-        Decimal("0")
+        Decimal("0"),
     )
 
     total_gross = sum(
@@ -231,7 +214,7 @@ def generate_fortnightly_cane_bill(
             pricing_map[d.weighment_id].gross_cane_amount
             for d in deliveries
         ),
-        Decimal("0")
+        Decimal("0"),
     )
 
     total_deductions = sum(
@@ -239,7 +222,7 @@ def generate_fortnightly_cane_bill(
             pricing_map[d.weighment_id].total_deductions
             for d in deliveries
         ),
-        Decimal("0")
+        Decimal("0"),
     )
 
     total_net = sum(
@@ -247,7 +230,7 @@ def generate_fortnightly_cane_bill(
             pricing_map[d.weighment_id].net_cane_amount
             for d in deliveries
         ),
-        Decimal("0")
+        Decimal("0"),
     )
 
     lines = [
@@ -267,11 +250,10 @@ def generate_fortnightly_cane_bill(
             f"{'Tonnes':>12}"
             f"{'Net Amount':>25}"
         ),
-        "-" * 70
+        "-" * 70,
     ]
 
     for delivery in deliveries:
-
         pricing = pricing_map[delivery.weighment_id]
 
         lines.append(
@@ -290,7 +272,7 @@ def generate_fortnightly_cane_bill(
         f"Net Cane Amount       : {format_money(total_net)}",
         "=" * 70,
         "                 END OF CANE BILL",
-        "=" * 70
+        "=" * 70,
     ])
 
     folder = Path(output_dir)
@@ -302,56 +284,41 @@ def generate_fortnightly_cane_bill(
 
     file_path.write_text(
         "\n".join(lines),
-        encoding="utf-8"
+        encoding="utf-8",
     )
 
     return file_path
 
 
 # ============================================================
-# GROWER PAYMENT STATEMENT
+# INDIVIDUAL GROWER PAYMENT STATEMENT
 # ============================================================
 
 def generate_grower_payment_statement(
     grower: Grower,
     pricing_results: List[PricingResult],
     payments: List[PaymentRecord],
-    output_dir: Union[str, Path] = OUTPUT_DIR
+    output_dir: Union[str, Path] = OUTPUT_DIR,
 ) -> Path:
-    """
-    Generate an individual grower payment statement.
+    """Generate a provisional individual grower payment statement."""
 
-    Balance = Total net cane amount - Total payments.
-    This is a provisional balance, not final FIFO accounting.
-    """
+    if any(p.grower_id != grower.grower_id for p in pricing_results):
+        raise ValueError("Pricing result belongs to another grower.")
 
-    if any(
-        p.grower_id != grower.grower_id
-        for p in pricing_results
-    ):
-        raise ValueError(
-            "Pricing result belongs to another grower."
-        )
-
-    if any(
-        p.grower_id != grower.grower_id
-        for p in payments
-    ):
-        raise ValueError(
-            "Payment belongs to another grower."
-        )
+    if any(p.grower_id != grower.grower_id for p in payments):
+        raise ValueError("Payment belongs to another grower.")
 
     if any(p.amount < 0 for p in payments):
         raise ValueError("Payment amount cannot be negative.")
 
     total_cane = sum(
         (p.net_cane_amount for p in pricing_results),
-        Decimal("0")
+        Decimal("0"),
     )
 
     total_payments = sum(
         (p.amount for p in payments),
-        Decimal("0")
+        Decimal("0"),
     )
 
     balance = total_cane - total_payments
@@ -365,7 +332,7 @@ def generate_grower_payment_statement(
         "-" * 65,
         "CANE PAYMENT DETAILS",
         "-" * 65,
-        f"{'Weighment ID':<25}{'Net Cane Amount':>25}"
+        f"{'Weighment ID':<25}{'Net Cane Amount':>25}",
     ]
 
     for result in pricing_results:
@@ -380,12 +347,12 @@ def generate_grower_payment_statement(
         "",
         "PAYMENT HISTORY",
         "-" * 65,
-        f"{'Payment ID':<18}{'Payment Date':<22}{'Amount':>20}"
+        f"{'Payment ID':<18}{'Payment Date':<22}{'Amount':>20}",
     ])
 
     for payment in sorted(
         payments,
-        key=lambda p: p.payment_date
+        key=lambda p: p.payment_date,
     ):
         lines.append(
             f"{payment.payment_id:<18}"
@@ -410,19 +377,17 @@ def generate_grower_payment_statement(
         "Final balances are subject to accounting reconciliation.",
         "=" * 65,
         "              END OF STATEMENT",
-        "=" * 65
+        "=" * 65,
     ])
 
     folder = Path(output_dir)
     folder.mkdir(parents=True, exist_ok=True)
 
-    file_path = folder / (
-        f"STATEMENT_GROWER_{grower.grower_id}.txt"
-    )
+    file_path = folder / f"STATEMENT_GROWER_{grower.grower_id}.txt"
 
     file_path.write_text(
         "\n".join(lines),
-        encoding="utf-8"
+        encoding="utf-8",
     )
 
     return file_path

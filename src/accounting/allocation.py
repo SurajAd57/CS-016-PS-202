@@ -1,9 +1,14 @@
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
-from typing import List, Dict, Union
+from typing import Dict, List, Optional, Union
 
-from src.accounting.interest import calculate_delay_days, calculate_delay_interest, to_date
+from src.accounting.interest import (
+    STATUTORY_DEADLINE_DAYS,
+    calculate_delay_days,
+    calculate_delay_interest,
+    to_date,
+)
 
 
 @dataclass
@@ -15,6 +20,7 @@ class DeliveryLedger:
     principal_paid: Decimal = Decimal("0")
     accrued_interest: Decimal = Decimal("0")
     interest_paid: Decimal = Decimal("0")
+    last_interest_date: Optional[date] = None
 
     @property
     def principal_outstanding(self) -> Decimal:
@@ -108,13 +114,21 @@ class FIFOAllocationEngine:
             if ledger.is_fully_settled:
                 continue
 
-            # 1. Update delay interest based on current payment date
+            # 1. Accrue incremental delay interest since Day 14 or last accrual date
             if ledger.principal_outstanding > Decimal("0"):
-                delay_days = calculate_delay_days(ledger.delivery_date, p_date)
-                fresh_interest = calculate_delay_interest(
-                    ledger.principal_outstanding, delay_days
+                deadline_date = ledger.delivery_date + timedelta(days=STATUTORY_DEADLINE_DAYS)
+                effective_from = (
+                    max(deadline_date, ledger.last_interest_date)
+                    if ledger.last_interest_date is not None
+                    else deadline_date
                 )
-                ledger.accrued_interest = fresh_interest
+                if p_date > effective_from:
+                    incremental_days = (p_date - effective_from).days
+                    incremental_interest = calculate_delay_interest(
+                        ledger.principal_outstanding, incremental_days
+                    )
+                    ledger.accrued_interest += incremental_interest
+                    ledger.last_interest_date = p_date
 
             # 2. Liquidate accrued delay interest first
             interest_due = ledger.interest_outstanding

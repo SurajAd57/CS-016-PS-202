@@ -1,13 +1,17 @@
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import List, Dict, Union
+from typing import Dict, List, Optional, Union
 
-from src.models.grower import Grower
-from src.models.weighed_delivery import WeighedDelivery
-from src.models.pricing_result import PricingResult
-from src.models.payment import PaymentRecord
-from src.models.loan import LoanRecord
 from src.accounting.allocation import DeliveryLedger, PaymentAllocationRecord
+from src.accounting.instalments import InstalmentValidationResult
+from src.accounting.loans import LoanRecoveryEntry
+from src.accounting.reconciliation import GrowerReconciliationBalance
+from src.models.grower import Grower
+from src.models.loan import LoanRecord
+from src.models.payment import PaymentRecord
+from src.models.pricing_result import PricingResult
+from src.models.weighed_delivery import WeighedDelivery
 
 
 def export_grower_statement(
@@ -20,6 +24,10 @@ def export_grower_statement(
     loan: Union[LoanRecord, None],
     loan_deducted: Decimal,
     output_dir: Union[str, Path],
+    instalment_validations: Optional[List[InstalmentValidationResult]] = None,
+    loan_recovery_entries: Optional[List[LoanRecoveryEntry]] = None,
+    reconciliation: Optional[GrowerReconciliationBalance] = None,
+    settlement_deadline: Optional[date] = None,
 ) -> Path:
     out_path = Path(output_dir) / f"STATEMENT_GROWER_{grower.grower_id}.txt"
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -86,6 +94,16 @@ def export_grower_statement(
         lines.append(f"Initial Loan Outstanding : ₹{loan.outstanding_amount}")
         lines.append(f"Loan Amount Recovered    : ₹{loan_deducted}")
         lines.append(f"Remaining Loan Balance   : ₹{remaining_loan}")
+        if loan_recovery_entries:
+            lines.append(
+                f"{'Payment ID':<12} {'Date':<12} {'Gross(₹)':>12} {'Loan Ded(₹)':>13} {'Net Cash(₹)':>13} {'Rem Loan(₹)':>13}"
+            )
+            lines.append("-" * 95)
+            for entry in loan_recovery_entries:
+                lines.append(
+                    f"{entry.payment_id:<12} {str(entry.payment_date):<12} {entry.gross_disbursement:>12} "
+                    f"{entry.loan_deducted:>13} {entry.net_cash_disbursed:>13} {entry.remaining_loan_balance:>13}"
+                )
     else:
         lines.append("No active crop loan on file.")
     lines.append("")
@@ -107,7 +125,39 @@ def export_grower_statement(
     lines.append(f"Total Payments Disbursed & Allocated: ₹{total_paid}")
     lines.append("")
 
-    # Section 5: Current Balance
+    # Section 5: Instalment Agreement Compliance (BR-09)
+    if instalment_validations:
+        lines.append("5. INSTALMENT AGREEMENT COMPLIANCE (BR-09: Max 3 instalments, >=60% paid by Day 14)")
+        lines.append(
+            f"{'Weighment ID':<13} {'Inst#':>6} {'Day-14 Paid(₹)':>15} {'60% Req(₹)':>12} {'Status':<16} {'Details'}"
+        )
+        lines.append("-" * 95)
+        for v in instalment_validations:
+            lines.append(
+                f"{v.weighment_id:<13} {v.instalment_count:>6} {v.amount_paid_by_day_14:>15} "
+                f"{v.min_required_by_day_14:>12} {v.status:<16} {v.reason}"
+            )
+        lines.append("")
+
+    # Section 6: Season-End Reconciliation (BR-02)
+    if reconciliation is not None:
+        lines.append("6. SEASON-END TRUE-UP / CLAWBACK RECONCILIATION (BR-02: 30-day settlement)")
+        lines.append(f"Interim Net Cane Value         : ₹{reconciliation.interim_net_amount}")
+        lines.append(f"Final Reconciled Cane Value    : ₹{reconciliation.final_net_amount}")
+        adj_sign = "+" if reconciliation.adjustment_amount >= Decimal("0") else "-"
+        lines.append(
+            f"Season-End Adjustment ({reconciliation.settlement_type}) : "
+            f"{adj_sign}₹{abs(reconciliation.adjustment_amount)}"
+        )
+        lines.append(
+            f"Historical Delay Interest      : ₹{reconciliation.historical_interest_accrued} (preserved unchanged)"
+        )
+        if settlement_deadline is not None:
+            lines.append(f"30-Day Settlement Deadline     : {settlement_deadline}")
+        lines.append(f"Final Reconciled Balance Due   : ₹{reconciliation.final_reconciled_balance}")
+        lines.append("")
+
+    # Section 7: Current Balance
     outstanding_principal = sum((l.principal_outstanding for l in ledgers), Decimal("0"))
     outstanding_interest = sum((l.interest_outstanding for l in ledgers), Decimal("0"))
     total_balance_due = outstanding_principal + outstanding_interest
@@ -117,6 +167,8 @@ def export_grower_statement(
         f"NET BALANCE DUE TO GROWER : ₹{total_balance_due} "
         f"(Principal: ₹{outstanding_principal}, Interest: ₹{outstanding_interest})"
     )
+    if reconciliation is not None:
+        lines.append(f"FINAL RECONCILED BALANCE  : ₹{reconciliation.final_reconciled_balance}")
     lines.append("=" * 95)
 
     with open(out_path, mode="w", encoding="utf-8") as f:
