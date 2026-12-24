@@ -6,6 +6,7 @@ from src.models.weighed_delivery import WeighedDelivery
 from src.pricing.pricing import calculate_frp_rate, price_delivery
 from src.pricing.deductions import (
     calculate_harvesting_deduction_rate,
+    calculate_statutory_levies,
     calculate_transport_deduction_rate,
 )
 
@@ -92,3 +93,88 @@ def test_price_delivery_calculation():
     assert result.gross_cane_amount == Decimal("35145")
     assert result.total_deductions == Decimal("10049")
     assert result.net_cane_amount == Decimal("25096")
+
+
+def test_frp_rate_just_around_boundaries():
+    # Just above the 9.50% floor the sliding scale applies again:
+    # 3550 - 7.4 * 34.60 = 3293.96
+    assert calculate_frp_rate(Decimal("9.51")) == Decimal("3293.96")
+    # One full step either side of the 10.25% base
+    assert calculate_frp_rate(Decimal("10.15")) == Decimal("3515.40")
+    assert calculate_frp_rate(Decimal("10.35")) == Decimal("3584.60")
+
+
+@pytest.mark.parametrize("recovery", ["-0.01", "100.01", "NaN", "Infinity"])
+def test_frp_rate_rejects_impossible_recovery(recovery):
+    with pytest.raises(ValueError, match="Recovery"):
+        calculate_frp_rate(Decimal(recovery))
+
+
+@pytest.mark.parametrize(
+    "distance, expected",
+    [
+        ("0", "200.00"),
+        ("10", "200.00"),
+        ("10.01", "300.00"),
+        ("25", "300.00"),
+        ("25.01", "400.10"),
+        ("49.99", "649.90"),
+        ("50", "650.00"),
+        ("65", "650.00"),
+    ],
+)
+def test_transport_rate_at_tier_edges(distance, expected):
+    assert calculate_transport_deduction_rate(Decimal(distance)) == Decimal(expected)
+
+
+@pytest.mark.parametrize("distance", ["-1", "NaN", "Infinity"])
+def test_transport_rate_rejects_invalid_distance(distance):
+    with pytest.raises(ValueError, match="Distance"):
+        calculate_transport_deduction_rate(Decimal(distance))
+
+
+@pytest.mark.parametrize("mode", ["mill_mecanical", "mill", "", "myself"])
+def test_harvesting_rate_rejects_unknown_mode(mode):
+    # A misspelt mode must not be silently charged at the manual rate.
+    with pytest.raises(ValueError, match="harvesting mode"):
+        calculate_harvesting_deduction_rate(mode)
+
+
+def test_harvesting_mode_ignores_case_and_outer_spaces():
+    assert calculate_harvesting_deduction_rate(" Mill_Mechanical ") == Decimal("550.00")
+
+
+def test_statutory_levies():
+    # 9.900 t: fund = 99, society = 49.5 -> 50 (half-up)
+    assert calculate_statutory_levies(Decimal("9.900")) == (Decimal("99"), Decimal("50"))
+    assert calculate_statutory_levies(Decimal("0")) == (Decimal("0"), Decimal("0"))
+    with pytest.raises(ValueError, match="Tonnes"):
+        calculate_statutory_levies(Decimal("-1"))
+
+
+@pytest.mark.parametrize(
+    "mode, distance, recovery, expected_deductions, expected_net",
+    [
+        ("self", "10", "9.50", "2150", "30755"),
+        ("mill_manual", "25", "10.25", "10150", "25350"),
+        ("mill_mechanical", "65", "10.30", "12150", "23523"),
+    ],
+)
+def test_price_delivery_for_each_harvesting_mode(
+    mode, distance, recovery, expected_deductions, expected_net
+):
+    grower = Grower("G1", "Test", Decimal(distance), mode)
+    delivery = WeighedDelivery(
+        weighment_id="W1",
+        grower_id="G1",
+        gross_weight_kg=Decimal("15000"),
+        tare_weight_kg=Decimal("5000"),
+        trash_reduction_pct=Decimal("0"),
+        staling_reduction_pct=Decimal("0"),
+        net_weight_kg=Decimal("10000"),
+        billable_weight_kg=Decimal("10000"),
+        billable_tonnes=Decimal("10.000"),
+    )
+    result = price_delivery(delivery, grower, Decimal(recovery))
+    assert result.total_deductions == Decimal(expected_deductions)
+    assert result.net_cane_amount == Decimal(expected_net)
